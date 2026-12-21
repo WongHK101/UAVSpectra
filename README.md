@@ -4,13 +4,14 @@
 <p align="center">
   <a href="#dataset"><strong>Download dataset</strong></a> &nbsp;·&nbsp;
   <a href="#benchmark-film">Film</a> &nbsp;·&nbsp;
+  <a href="#four-track-evaluation">Protocol</a> &nbsp;·&nbsp;
   <a href="#umgs">UMGS</a> &nbsp;·&nbsp;
   <a href="#results">Results</a> &nbsp;·&nbsp;
   <a href="#quick-start">Quick start</a> &nbsp;·&nbsp;
   <a href="evaluation/README.md">Evaluation</a>
 </p>
 
-![Eucalyptus: registered red and near-infrared bands, RGB, NDVI and MVS relief. Urban100K: airborne LiDAR with ground controls and checkpoints, including G42.](assets/overview.webp)
+![Eucalyptus: registered red and near-infrared bands, RGB, NDVI and MVS relief. Urban100K: airborne LiDAR, controls and checkpoints. The inset shows control point G14.](assets/overview.webp)
 
 <p align="center"><strong>21 UAV scenes</strong> &nbsp;·&nbsp; <strong>17 scenes with MVS proxies</strong> &nbsp;·&nbsp; <strong>6 with LiDAR and RTK-surveyed GCPs</strong></p>
 
@@ -19,11 +20,11 @@ At a canopy edge, a small shift between bands can pair the near-infrared signal 
 <details>
 <summary><strong>Abstract</strong></summary>
 
-Vegetation indices are widely used in agriculture and forestry, primarily as 2D maps. Extending them to 3D canopy surfaces is challenging because the contributing bands must sample the same patch of vegetation. Narrowband UAV images typically capture less spatial detail than RGB images, leaving fewer features for structure from motion (SfM) and multi-view stereo (MVS). Views from above provide limited coverage of canopy sides, and SfM can fail to register some narrowband images. Even when each band is reconstructed, geometric misalignment can mix signals from different objects in a single index value. Current evaluations emphasize novel-view rendering quality and lack an independent test of the reconstructed geometry.
+Vegetation indices are widely used to monitor crops and forests, yet extending conventional two-dimensional index maps to three dimensions remains challenging. Narrowband drone images often lack the fine texture of true-color images, and overhead views provide limited coverage of side surfaces, hindering registration with structure from motion. Even when all bands can be reconstructed, geometric misalignment between them can mix spectral responses from different ground features in a single index value. Current evaluations emphasize novel-view rendering quality without independently testing the reconstructed geometry. Rendering scores alone cannot establish whether index values map to the correct surface locations.
 
-We introduce UAVSpectra, the first public benchmark to jointly evaluate spectral fidelity, surface accuracy, and 3D positioning accuracy in reconstructions from real UAV RGB and multispectral imagery. It covers 21 scenes, including six urban sites with airborne LiDAR and ground points surveyed by real-time kinematic (RTK) GNSS. Where all three geometric references were available, checkpoint, LiDAR, and MVS depth errors ranked the models identically. Lower normalized difference vegetation index (NDVI) error, however, did not always imply more accurate positioning.
+We introduce UAVSpectra, the first drone dataset for multispectral three-dimensional reconstruction across croplands, orchards, forests, and cities. It includes color and narrowband imagery from 21 scenes, airborne laser point clouds, and ground points surveyed by real-time kinematic satellite positioning. Our four-track protocol is the first to jointly assess spectral fidelity, depth consistency, surface accuracy, and three-dimensional positioning accuracy.
 
-Our reference baseline, UMGS, fits each band's appearance while keeping RGB-derived Gaussian geometry and opacity fixed. It achieves the highest mean band PSNR and lowest mean NDVI RMSE in the main comparison and the lowest checkpoint and LiDAR surface errors in the survey-based comparisons.
+To preserve spectral fidelity and geometric accuracy, we propose a reference baseline. It aligns each band to color images with one weighted mean homography per flight, then fits its appearance with color-derived Gaussian geometry and opacity fixed. Shared geometry and visibility weights let the model synthesize vegetation indices from spatially aligned band responses across viewpoints. Our baseline leads on all eight image metrics and has the lowest three-dimensional checkpoint error and surface distance to laser scans.
 
 </details>
 
@@ -45,7 +46,7 @@ Request the access code by email (提取码可联系): <1047927843@qq.com> / <hh
 
 Each capture group contains an RGB image and four narrowband images: green, red, red edge and near-infrared. The collection spans seven vegetation types and six urban sites. The urban LiDAR surveys cover 0.37 to 12.68 hectares per site.
 
-| Scenes | Count | RGB + four bands | OpenMVS mesh | Airborne LiDAR + RTK GNSS |
+| Scenes | Count | RGB + four bands | MVS mesh | Airborne LiDAR + RTK GNSS |
 |:---|---:|:---:|:---:|:---:|
 | Crops, orchards and forest stands | 15 | Yes | Yes | No |
 | Urban3K and Urban5K | 2 | Yes | Yes | Yes |
@@ -53,13 +54,21 @@ Each capture group contains an RGB image and four narrowband images: green, red,
 
 **Six scenes for method comparison.** Urban3K and Urban5K let us compare image-derived depth with independent survey measurements. The four vegetation scenes cover dense tree canopy (Eucalyptus), crop rows (Maize-02 and Cassava) and widely spaced crowns (Papaya). **Eucalyptus** in the paper and score tables is **Eucalyptus-01** in the 21-scene collection.
 
-![Held-out RGB views and camera layouts for Urban3K, Urban5K, Eucalyptus, Maize-02, Cassava and Papaya.](assets/scenes.webp)
+![The 21 UAVSpectra scenes and camera layouts for the six comparison scenes.](assets/scenes.webp)
 
-*Each inset shows the training cameras in teal and the held-out cameras in coral.*
+*Red frames mark the six comparison scenes. In the camera layouts below, dots indicate training views and diamonds indicate test views.*
+
+## Four-track evaluation
+
+The protocol assesses the same reconstruction against four references. Held-out images test band and vegetation index fidelity. MVS depth tests depth consistency, airborne LiDAR measures surface accuracy, and independent RTK checkpoints measure 3D positioning accuracy.
+
+![Urban5K: RGB rendering, a photographed survey target, LiDAR and the MVS mesh, with references and metrics for each track.](assets/tracks.webp)
+
+*The three overviews share a viewpoint. The RGB rendering and the photograph of control point G02 are enhanced for display.*
 
 ## UMGS
 
-The [reference baseline](baseline/) first fits Gaussian geometry and opacity to RGB images. It keeps both fixed, resets the appearance coefficients and fits each narrow band on its valid image region. Rendering all bands from the same camera then gives spatially corresponding inputs for NDVI, GNDVI and NDRE.
+The [UMGS baseline](baseline/) uses one weighted mean homography per band and flight to register the narrowband images to RGB. It fits Gaussian geometry and opacity to RGB, keeps both fixed, and learns each band's appearance within its valid footprint. At each viewpoint, all four bands share the same visibility weights, so NDVI, GNDVI and NDRE are computed from spatially corresponding responses.
 
 ![UMGS pipeline from RGB geometry and cross-sensor alignment to band fitting and vegetation index maps.](assets/baseline.webp)
 
@@ -67,17 +76,17 @@ The [reference baseline](baseline/) first fits Gaussian geometry and opacity to 
 
 ### Spectral fidelity across six scenes
 
-**UMGS achieves the lowest error for all three vegetation indices.** We compare UMGS with [Joint-Optimized (JO)](https://doi.org/10.2312/vmv.20251237) and [MS-Splatting with neural color](https://doi.org/10.1111/cgf.70337). Each scene contributes equally. PSNR (dB), SSIM and LPIPS average the four narrow bands. SAM is the spectral angle in degrees. The index columns report RMSE.
+**UMGS leads on all eight image metrics averaged over six scenes.** We compare UMGS with [Joint-Optimized (JO)](https://doi.org/10.2312/vmv.20251237) and [MS-Splatting with neural color](https://doi.org/10.1111/cgf.70337). All methods share the same per-view evaluation mask. Each scene contributes equally. MS denotes the mean across four narrow bands, PSNR is in dB, and SAM is in degrees. The index columns report RMSE.
 
-| Configuration | PSNR ↑ | SSIM ↑ | LPIPS ↓ | SAM ↓ | NDVI ↓ | GNDVI ↓ | NDRE ↓ |
-|:---|---:|---:|---:|---:|---:|---:|---:|
-| **UMGS** | **24.44** | **0.764** | **0.211** | **4.887** | **0.118** | **0.097** | **0.064** |
-| JO 120K | 17.61 | 0.609 | 0.365 | 19.450 | 0.304 | 0.255 | 0.182 |
-| MS-Splatting (neural) | 18.11 | 0.617 | 0.360 | 14.205 | 0.277 | 0.225 | 0.131 |
+| Configuration | RGB PSNR ↑ | MS PSNR ↑ | MS SSIM ↑ | MS LPIPS ↓ | SAM ↓ | NDVI ↓ | GNDVI ↓ | NDRE ↓ |
+|:---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **UMGS** | **26.80** | **24.44** | **0.764** | **0.211** | **4.887** | **0.118** | **0.097** | **0.064** |
+| JO | 18.60 | 17.61 | 0.609 | 0.365 | 19.450 | 0.304 | 0.255 | 0.182 |
+| MS-Splatting | 20.30 | 18.11 | 0.617 | 0.360 | 14.205 | 0.277 | 0.225 | 0.131 |
 
-![Reference NDVI above UMGS predictions at matched held-out viewpoints in five scenes.](assets/ndvi.webp)
+![NDVI from observed bands and from JO, MS-Splatting and UMGS across six scenes.](assets/ndvi.webp)
 
-*Reference NDVI (top) and UMGS (bottom) at the same held-out viewpoints, with a shared scale from −1 to 1.*
+*Each column uses the same crop of the scene's first test view in filename order. All rows share the same scale from −1 to 1.*
 
 ### Geometry on the two surveyed comparison sites
 
@@ -87,12 +96,12 @@ The [reference baseline](baseline/) first fits Gaussian geometry and opacity to 
 |:---|:---|---:|---:|---:|---:|
 | **Urban3K** | **UMGS** | **0.076** | **0.096** | **0.272** | **0.010** |
 | Urban3K | JO + SIG | 0.249 | 1.311 | 0.922 | 0.040 |
-| Urban3K | MS-Splatting (neural) | 0.214 | 1.404 | 1.826 | 0.135 |
-| Urban3K | JO 120K | 0.220 | 2.260 | 4.619 | 0.221 |
+| Urban3K | MS-Splatting | 0.214 | 1.404 | 1.826 | 0.135 |
+| Urban3K | JO | 0.220 | 2.260 | 4.619 | 0.221 |
 | **Urban5K** | **UMGS** | **0.096** | **1.046** | **0.749** | **0.032** |
 | Urban5K | JO + SIG | 0.354 | 6.415 | 4.969 | 0.253 |
-| Urban5K | MS-Splatting (neural) | 0.316 | 9.456 | 11.147 | 0.474 |
-| Urban5K | JO 120K | 0.372 | 18.914 | 13.702 | 0.552 |
+| Urban5K | MS-Splatting | 0.316 | 9.456 | 11.147 | 0.474 |
+| Urban5K | JO | 0.372 | 18.914 | 13.702 | 0.552 |
 
 **Spectral and spatial accuracy can rank models differently.** In Urban5K, neural-color MS-Splatting gives a lower NDVI error than JO + SIG (0.316 vs. 0.354), while JO + SIG places the checkpoints more accurately (6.415 vs. 9.456 m).
 
