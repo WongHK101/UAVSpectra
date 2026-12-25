@@ -45,6 +45,8 @@ def build_command(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--readout', choices=('lmix', 'expected'), default='lmix',
+                        help='L-mix (default); expected selects the M1/A control')
     parser.add_argument('--metric', choices=('gcp', 'lidar', 'proxy'), required=True)
     parser.add_argument('--scene', choices=('road', 'five_k', 'eucalyptus', 'maize', 'cassava', 'papaya'), required=True)
     parser.add_argument('--data', type=Path, required=True, help='UAVSpectra-dataset directory')
@@ -61,7 +63,7 @@ def main():
         parser.error('GCP and LiDAR are available for road and five_k')
     if args.output.exists():
         parser.error('Output directory already exists')
-    subprocess.run(build_command(args), cwd=ROOT / 'evaluation', check=True)
+    subprocess.run(build_command(args) + ['--readout', args.readout], cwd=ROOT / 'evaluation', check=True)
 
 
 if __name__ == '__main__':

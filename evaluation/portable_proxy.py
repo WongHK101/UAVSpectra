@@ -9,6 +9,8 @@ from pathlib import Path
 
 import numpy as np
 
+from tools.measured_geometry_v1.lmix import MAIN, PROTOCOL
+from tools.measured_geometry_v1.lmix_packet import dense_depth
 from tools.measured_geometry_v1.contracts import read_json, safe_member, sha256, verify_sha
 from tools.measured_geometry_v1.proxy_checkpoint_export import LEGACY_NAMES, WRAPPER_SHA
 from tools.measured_geometry_v1.proxy_common_score import (
@@ -52,7 +54,7 @@ def local_record(root, record):
     return dict(path=str(safe_member(root, record['path'])), sha256=record['sha256'])
 
 
-def score_target(root, data, target, prediction_root, predictions, methods, runtime):
+def score_target(root, data, target, prediction_root, predictions, methods, runtime, readout):
     wrapper, modules, gradient = runtime
     camera = target['camera']
     reference = load_packet(local_record(root, target['reference']), {'depth', 'valid', 'triangle_id', 'barycentric'})
@@ -71,13 +73,17 @@ def score_target(root, data, target, prediction_root, predictions, methods, runt
             raise ValueError('Invalid frozen reference')
     else:
         raise ValueError('Unknown reference support')
-    packets = {}
+    packets, depths, fallback = {}, {}, {}
     for method in methods:
         record = predictions['packets'][method]
         if record['camera_identity_sha256'] != target['camera_identity_sha256']:
             raise ValueError('Prediction/reference camera identity mismatch')
         packets[method] = load_packet(local_record(prediction_root, record), LEGACY_NAMES)
         wrapper.m1_a_gate(modules, packets[method], reference['depth'].shape)
+        if readout == 'lmix':
+            depths[method], fallback[method] = dense_depth(prediction_root, record, method, 'proxy', packets[method])
+        else:
+            depths[method] = packets[method]['expected_camera_z']
     roi = None
     regions = None
     if data['support'] == 'reference_visible_roi':
@@ -97,7 +103,7 @@ def score_target(root, data, target, prediction_root, predictions, methods, runt
         coverage = {name: dict(valid_pixels=int(mask.sum()), support_coverage=float(mask.mean()))
                     for name, mask in masks.items()}
     result = []
-    details = dict(image_name=target['image_name'], masks={})
+    details = dict(image_name=target['image_name'], masks={}, marginal_mass_fraction=fallback)
     for name, mask in masks.items():
         domain = gradient.reference_high_gradient_domain(reference['depth'], mask)
         details['masks'][name] = dict(coverage[name], mask_sha256=mask_digest(mask),
@@ -110,8 +116,8 @@ def score_target(root, data, target, prediction_root, predictions, methods, runt
                 coverage=float(np.count_nonzero(mask & (regions == i)) / np.count_nonzero(regions == i))
                 if np.any(regions == i) else None) for i in range(16)]
         for method in methods:
-            values = modules.packets._candidate_metrics(reference['depth'], packets[method]['expected_camera_z'], mask, domain) if mask.any() else {}
-            result.append(dict(scene=data['scene'], image_name=target['image_name'], method=method, mask=name,
+            values = modules.packets._candidate_metrics(reference['depth'], depths[method], mask, domain) if mask.any() else {}
+            result.append(dict(readout=readout, scene=data['scene'], image_name=target['image_name'], method=method, mask=name,
                 mask_sha256=mask_digest(mask), **coverage[name],
                 **{key: float(values[key]) if values.get(key) is not None and np.isfinite(values[key]) else None for key in METRICS}))
     return result, details
@@ -137,7 +143,7 @@ def score(args):
     rows, details = [], []
     for target in data['targets']:
         values, detail = score_target(args.reference, data, target, args.predictions.parent,
-                                     predictions[target['image_name']], methods, runtime)
+                                     predictions[target['image_name']], methods, runtime, args.readout)
         rows.extend(values)
         details.append(detail)
     aggregate = {mask: {method: {metric: complete_mean([
@@ -153,7 +159,8 @@ def score(args):
         prediction_camera_check='declared_identity_matches_frozen_reference',
         original_export_producer_chain_verified=False,
         reference_sha256=sha256(args.reference / 'scene.json'), predictions_sha256=sha256(args.predictions),
-        paper_method_set_matches=methods == data['paper_methods'],
+        readout=PROTOCOL if args.readout == 'lmix' else 'M1/A',
+        paper_method_set_matches=args.readout == 'lmix' and set(methods) == set(MAIN),
         support=data['support'], depth_units=data['depth_units'], alignment='none', gpu_used=False,
         note='Common support is recomputed across the declared methods; compare results only within the same set. '
              'This file checks arrays and declared camera identities, not the authenticity of their renderer/exporter. '
@@ -163,6 +170,7 @@ def score(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--readout', choices=('lmix', 'expected'), default='lmix')
     parser.add_argument('--scene', required=True)
     parser.add_argument('--reference', type=Path, required=True)
     parser.add_argument('--predictions', type=Path, required=True)

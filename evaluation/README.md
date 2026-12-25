@@ -1,8 +1,32 @@
-# Evaluation
+# UAVSpectra evaluation
 
-`tools/measured_geometry_v1/` contains the exporters and scoring implementations.
-GCP and LiDAR use expected camera-z `M1/A` and the shared control-only transform.
-Checkpoints are not used to fit that transform.
+Run `evaluate.py` from the repository root. The default geometry readout is **L-mix** (`uavspectra_lmix_v1`). Use `--readout expected` for the C-mean control. This switch changes depth extraction, not the scene alignment, image metrics or common support.
+
+## L-mix
+
+At a zero-based pixel center, keep each contributing Gaussian's original visibility mass $w_i=T_i\alpha_i$. With camera-space covariance $S$, unclipped pinhole Jacobian $J$, and projected center $p$, compute
+
+$$
+B=JSJ^T+0.3I,\quad b=B^{-1}JSe_z,\quad m(u)=z+b^T(u-p),\quad s^2=S_{zz}-b^TBb.
+$$
+
+The axial depth is the median of the continuous mixture: solve $\sum_i w_i\Phi((d-m_i)/s_i)=\frac{1}{2}\sum_i w_i$. An invalid conditional component uses its own marginal distribution. Unsupported rays stay invalid.
+
+- **Checkpoints:** merge the four neighboring pixels' contributions by Gaussian ID with bilinear coefficients, then condition at the exact annotation. Do not interpolate four medians. Use the supplied control-only transform and aggregate observations within and across view groups.
+- **LiDAR:** sample the native grid from (0, 0) every four pixels with opacity at least 0.5. Backproject into the survey region, voxelize at 5 cm and compare both directions.
+- **MVS:** use the reference grid without rescaling depth. Evaluate the common valid domain inside the reference first-hit ROI for urban scenes and across the full frame for vegetation.
+
+### Exporting depth
+
+A moment image alone cannot recover a mixture. Keep the existing moment packets as support and identity records. Add an `lmix` entry to each relevant `packet_views` row of a new native export, or to each method packet record in the proxy prediction file. The [export guide](tools/measured_geometry_v1/LMIX.md) describes the arrays and CUDA interface. The scorer checks the original packet hash, camera, method, grid, opacity and first moment. Missing L-mix data never triggers a switch to C-mean.
+
+```bash
+cd evaluation
+python -m unittest tools.measured_geometry_v1.test_lmix
+cd ..
+python evaluate.py --metric gcp --scene road --data ../UAVSpectra-dataset \
+  --export-root /path/to/native_export --output /path/to/new_checkpoint_scores
+```
 
 ## GCP and LiDAR
 
@@ -40,7 +64,7 @@ python evaluate.py --metric proxy --scene road --data ../UAVSpectra-dataset \
   --predictions /path/to/predictions.json --output /path/to/new_proxy_scores
 ```
 
-Supply all test targets and all methods in one predeclared comparison set:
+The manifest's `formula` describes the original moment packet, not the selected readout. Supply all test targets and all methods in one predeclared comparison set:
 
 ```json
 {
@@ -55,8 +79,10 @@ Supply all test targets and all methods in one predeclared comparison set:
   "targets": [{
     "image_name": "DJI_20260602165038_0001_D.JPG",
     "packets": {
-      "method_a": {"path": "method_a/000.npz", "sha256": "PACKET_SHA256", "camera_identity_sha256": "FROM_SCENE_JSON"},
-      "method_b": {"path": "method_b/000.npz", "sha256": "PACKET_SHA256", "camera_identity_sha256": "FROM_SCENE_JSON"}
+      "method_a": {"path": "method_a/000.npz", "sha256": "PACKET_SHA256", "camera_identity_sha256": "FROM_SCENE_JSON",
+                   "lmix": {"proxy": {"path": "method_a/000_lmix.npz", "sha256": "SIDE_CAR_SHA256"}}},
+      "method_b": {"path": "method_b/000.npz", "sha256": "PACKET_SHA256", "camera_identity_sha256": "FROM_SCENE_JSON",
+                   "lmix": {"proxy": {"path": "method_b/000_lmix.npz", "sha256": "SIDE_CAR_SHA256"}}}
     }
   }]
 }
@@ -72,22 +98,9 @@ six-array interface; measured GCP/LiDAR use the separate metric-packet v2.
 The scorer reuses the original M1/A checks, common masks and metric functions.
 It checks packet bytes and declared camera identity, but does not authenticate
 the generating renderer: output is labeled `numerical_comparison_producer_unverified`.
-The original method exporters and qualification gates remain in
-`tools/measured_geometry_v1/` for producer verification.
 
-Common support is recomputed across all declared methods. The paper's core
-set is `umgs, jo, ms_splatting_neural, sig_mechanism, rgb_anchor`; its extension
-set is the first three. A different set defines a different comparison, not
-a score that can be appended to the paper's table. Missing targets never
-produce a successful-only scene mean.
+The main comparison uses `umgs`, `jo`, `ms_splatting_neural`, and `sig_mechanism` on all six scenes. For the ablations add `free` and `no_mask` and recompute **every** method on that intersection. Select `common_primary`, average views within a scene, then average scenes equally. Keep source-unit RMSE per scene.
 
-The two measured scenes use the fixed ROI proxy domain; the four vegetation
-extensions use their common full-frame domain. Core results retain coverage
-and the 4-by-4 ROI subregions. Aggregate the two scene groups separately;
-do not average source-unit RMSE across differently scaled reconstructions.
+Flight registration in the reconstruction data used training groups in Urban5K and included test groups in the other five scenes. The separate [registration sampling analysis](../results/registration.csv) estimates all transforms from training groups alone. Among the main configurations UMGS masks unobserved borders during band fitting. All configurations use the same evaluation masks.
 
-The historical registry in `configs/proxy_registry.json` is retained as
-provenance. The portable entry point does not require its old server paths.
-
-`third_party/reference` is the unchanged numerical reference. Its source
-manifest is a runtime dependency, not a separate reviewer checklist.
+The `third_party/reference` numerical routines, historical exporter registry and moment packet definitions are unchanged. The original scene keys are `road` (Urban3K), `five_k` (Urban5K), `eucalyptus`, `maize` (Maize-02), `cassava` and `papaya`.

@@ -17,17 +17,23 @@ from shapely.geometry import box
 from .camera_bridge import Pinhole
 from .common_geometry import unique_rows, validate_source_sidecar
 from .contracts import read_json, record_hash, safe_member, sha256, verify_sha, verify_source_snapshot
+from .lmix import PROTOCOL
+from .lmix_packet import dense_depth
 from .preflight import _load_reference_module
 from .score_native_gcp import source_camera_mapping, write_csv, write_json
 
 
-def native_surface_samples(packet, camera, mapping, stride=4, alpha_min=0.5):
+def native_surface_samples(packet, camera, mapping, stride=4, alpha_min=0.5, sampled_depth=None):
     k = Pinhole(**camera["native_camera_array"])
     full_shape = (k.height, k.width)
     keys = ("alpha_normalized_expected_camera_z", "accumulated_alpha", "metric_depth_valid_mask")
     if any(packet[key].shape != full_shape for key in keys):
         raise ValueError("Surface packet/camera dimensions differ")
     depth, alpha, valid = (packet[key][::stride, ::stride] for key in keys)
+    if sampled_depth is not None:
+        if sampled_depth.shape != depth.shape:
+            raise ValueError("Incorrect L-mix sample grid")
+        depth = sampled_depth
     mask = valid.astype(bool) & np.isfinite(depth) & (depth > 0) & np.isfinite(alpha) & (alpha >= alpha_min)
     yy, xx = np.meshgrid(np.arange(0, k.height, stride, dtype=np.float64),
                          np.arange(0, k.width, stride, dtype=np.float64), indexing="ij")
@@ -120,6 +126,10 @@ def score(args):
                                       "tensor": "alpha_normalized_expected_camera_z"}
             or surface["distance_thresholds_m"] != [.05, .1, .2] or surface["distance_epsilon_m"] != 1e-9):
         raise ValueError("Unapproved surface protocol")
+    # The frozen surface list binds the original moments and sampling grid.
+    sampling = dict(surface["sampling"])
+    if args.readout == "lmix":
+        sampling.update(formula=PROTOCOL, tensor="lmix_camera_z")
     selected = unique_rows(surface["views"], "image_name")
     if len(selected) != surface["counts"]["eval"] or not set(selected) <= set(source_views):
         raise ValueError("Surface view population mismatch")
@@ -177,7 +187,12 @@ def score(args):
                 packet = {key: f[key] for key in f.files}
             if packet_reference.recompute_and_compare_packet(packet)["passed"] is not True:
                 raise ValueError("Packet/reference inconsistency")
-            source, row = native_surface_samples(packet, camera, mapping)
+            depth = None
+            if args.readout == "lmix":
+                depth, fallback = dense_depth(root, entry, item["method"], "lidar", packet)
+            source, row = native_surface_samples(packet, camera, mapping, sampled_depth=depth)
+            if args.readout == "lmix":
+                row.update(marginal_mass_fraction=fallback, depth_sha256=entry["lmix"]["lidar"]["sha256"])
             target = transform.apply(source)
             e, n = transformer.transform(target[:, 0], target[:, 1])
             inside = contains_xy(roi, e, n)
@@ -203,7 +218,7 @@ def score(args):
         report.update(schema="umgs_common_transform_lidar_result_v1", scene=surface["scene"], stage_review="PENDING",
                       whole_matrix_row_complete=False, view_count=len(view_rows), gpu_used=False,
                       common_transform=geometry["transform"], method_specific_transform_fitted=False,
-                      reference_report=reference_info, surface_protocol=surface["sampling"],
+                      reference_report=reference_info, surface_protocol=sampling, readout=sampling["formula"],
                       roi_bounds_xy_m=scene["roi_bounds_xy_m"], local_origin_m=origin,
                       lidar_normal_height_bridge_applied_once_m=scene["normal_height_bridge_added_once_m"],
                       inputs={"export_manifest_sha256": item["manifest_sha256"], "binding_sha256": args.binding_sha256,
@@ -213,7 +228,7 @@ def score(args):
         write_json(out / "summary.json", report)
         reports.append(report)
         print(json.dumps({"method": item["method"], "status": report["status"], "metrics": report["metrics"]}), flush=True)
-    write_json(args.output / "execution_summary.json", {"scene": surface["scene"], "methods": [r["method"] for r in reports],
+    write_json(args.output / "execution_summary.json", {"scene": surface["scene"], "readout": sampling["formula"], "methods": [r["method"] for r in reports],
                "stage_review": "PENDING", "gpu_used": False, "wall_seconds": time.monotonic()-started})
     write_json(args.output / "output_hashes.json", [{"path": p.relative_to(args.output).as_posix(),
                "bytes": p.stat().st_size, "sha256": sha256(p)} for p in sorted(args.output.rglob("*")) if p.is_file()])
@@ -228,6 +243,7 @@ def main():
     parser.add_argument("--reference-manifest-sha256", required=True)
     parser.add_argument("--lidar-root", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--readout", choices=("lmix", "expected"), default="lmix")
     score(parser.parse_args())
 
 

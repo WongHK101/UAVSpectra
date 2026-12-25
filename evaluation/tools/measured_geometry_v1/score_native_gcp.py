@@ -17,6 +17,8 @@ import numpy as np
 from .camera_bridge import Pinhole
 from .common_geometry import unique_rows, validate_source_sidecar
 from .contracts import record_hash, safe_member, sha256, verify_sha, verify_source_snapshot
+from .lmix import PROTOCOL
+from .lmix_packet import CheckpointLayers, load_sidecar
 from .preflight import _load_reference_module
 
 
@@ -136,7 +138,10 @@ def score(args):
         np.testing.assert_array_equal(row["source_camera_ray_xy"], raw["old_camera_ray_xy"])
         by_image[row["image_name"]].append(row)
     sampled, valid_by_point, ray_report = [], defaultdict(list), []
+    lmix = args.readout == "lmix"
     for name in sorted(by_image):
+        if lmix and not any(row["role"] == "checkpoint" for row in by_image[name]):
+            continue
         entry, camera = packets[name], cameras[name]
         path = safe_member(args.export_root, entry["packet"])
         verify_sha(path, entry["sha256"])
@@ -147,7 +152,12 @@ def score(args):
         k = Pinhole(**camera["native_camera_array"])
         if packet["accumulated_alpha"].shape != (k.height, k.width):
             raise ValueError("Actual packet grid mismatch")
+        if lmix:
+            layers = CheckpointLayers(load_sidecar(args.export_root, entry, manifest["method"], "gcp"),
+                                      camera, packet)
         for row in by_image[name]:
+            if lmix and row["role"] != "checkpoint":
+                continue
             ray = np.asarray(row["source_camera_ray_xy"], dtype=np.float64)
             pixel = k.project([ray])[0]
             recovered = k.unproject([pixel])[0]
@@ -157,9 +167,15 @@ def score(args):
             if ray_error > 1e-12 or angle > 1e-7 or np.any(pixel < 0) or np.any(pixel >= [k.width, k.height]):
                 raise ValueError("Runtime raw-ray mapping/bounds failed")
             sample = protocol.sample_raw_moment_camera_z(packet["accumulated_alpha"], packet["weighted_camera_z_sum"], *pixel)
-            sensitivity = protocol.half_pixel_sensitivity(packet["accumulated_alpha"], packet["weighted_camera_z_sum"], *pixel)
-            result = {**row, **sample, "packet_sha256": entry["sha256"], "camera_record_sha256": camera["record_sha256"],
-                      "half_pixel_max_abs_camera_z_delta_source_units": sensitivity["max_abs_camera_z_delta_model_units"]}
+            if lmix:
+                # The moment packet gates coverage. Its mean is never a substitute for the median.
+                sample["camera_z"], sample["marginal_mass_fraction"] = (
+                    layers.sample(*pixel) if sample["valid"] else (None, None))
+                sample["layers_sha256"] = entry["lmix"]["gcp"]["sha256"]
+            else:
+                sensitivity = protocol.half_pixel_sensitivity(packet["accumulated_alpha"], packet["weighted_camera_z_sum"], *pixel)
+                sample["half_pixel_max_abs_camera_z_delta_source_units"] = sensitivity["max_abs_camera_z_delta_model_units"]
+            result = {**row, **sample, "packet_sha256": entry["sha256"], "camera_record_sha256": camera["record_sha256"]}
             if sample["valid"]:
                 xyz = native_source_point(mappings[name], recovered, sample["camera_z"])
                 result.update(source_x=float(xyz[0]), source_y=float(xyz[1]), source_z=float(xyz[2]))
@@ -175,6 +191,9 @@ def score(args):
         raise ValueError("Frozen control identities mismatch")
     if sorted(n for n, r in roles.items() if r == "checkpoint") != geometry["transform"]["excluded_checkpoints"]:
         raise ValueError("Frozen checkpoint identities mismatch")
+    if lmix:
+        roles = {n: role for n, role in roles.items() if role == "checkpoint"}
+        vectors = {"checkpoint": []}
     groups = {}
     for name, role in sorted(roles.items()):
         valid = valid_by_point[name]
@@ -187,7 +206,8 @@ def score(args):
             target = np.array([float(targets[name][field]) for field in fields])
             residual = predicted - target
             vectors[role].append(residual)
-            vectors["all"].append(residual)
+            if not lmix:
+                vectors["all"].append(residual)
             point.update(source_x=source[0], source_y=source[1], source_z=source[2],
                 predicted_e_m=predicted[0], predicted_n_m=predicted[1], predicted_z_m=predicted[2],
                 target_e_m=target[0], target_n_m=target[1], target_z_m=target[2],
@@ -215,7 +235,7 @@ def score(args):
     with (args.output / "points.csv").open(encoding="utf-8-sig", newline="") as f:
         csv_points = list(csv.DictReader(f))
     independent = {}
-    for role in ("control", "checkpoint", "all"):
+    for role in vectors:
         rows = [p for p in csv_points if p["passed"] == "True" and (role == "all" or p["role"] == role)]
         if not rows:
             independent[role] = {"count": 0, "status": "NO_VALID_POINTS"}
@@ -229,7 +249,8 @@ def score(args):
                 raise ValueError("Independent CSV/JSON residual recomputation mismatch")
         independent[role] = {"count": len(rows), "rmse_h_m": h, "rmse_z_m": z, "rmse_3d_m": d, "status": "PASS"}
     write_json(args.output / "independent_recomputation.json", independent)
-    result = {"schema": "umgs_common_transform_gcp_result_v1", "scene": geometry["scene"], "method": manifest["method"],
+    result = {"readout": PROTOCOL if lmix else "M1/A",
+        "schema": "umgs_common_transform_gcp_result_v1", "scene": geometry["scene"], "method": manifest["method"],
         **ranking, "stage_review": "PENDING", "whole_matrix_row_complete": False,
         "formal_observations": len(sampled), "valid_observations": sum(r["valid"] for r in sampled),
         "point_counts": dict(counts), "passed_point_counts": dict(passed), "statistics": stats,
@@ -253,6 +274,7 @@ def main():
         parser.add_argument("--"+name, type=Path, required=True)
     for name in ("export-manifest", "sidecar", "geometry", "targets", "reference-manifest"):
         parser.add_argument("--"+name+"-sha256", required=True)
+    parser.add_argument("--readout", choices=("lmix", "expected"), default="lmix")
     args = parser.parse_args()
     from .cpu_guard import install_cpu_guard
     install_cpu_guard()
