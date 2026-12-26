@@ -147,7 +147,9 @@ python run_spectralindexgs_pipeline.py --help
 cd ..
 ```
 
-Use the supplied capture-group split, shared RGB SfM cameras and rectified training images. See the [UMGS pipeline](baseline/run_spectralindexgs_pipeline.py) and [comparison recipes](evaluation/tools/measured_geometry_v1/training_recipes.py).
+Use the supplied capture-group split, shared RGB SfM cameras and sparse initialization, and rectified training images. To reproduce the paper when rebuilding SfM from raw images with `--protocol_split`, set `--raw_sfm_protocol all_images`. Only training views contribute to the photometric loss.
+
+See the [UMGS pipeline](baseline/run_spectralindexgs_pipeline.py) and [comparison recipes](evaluation/tools/measured_geometry_v1/training_recipes.py).
 
 ### Evaluate a reconstruction
 
