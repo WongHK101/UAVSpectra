@@ -23,6 +23,12 @@ record.setdefault("lmix", {})["proxy"] = save_sidecar(
 - For LiDAR use `stride=4`, with CSR rows starting at (0,0) in row-major order on the sampled grid. Use `record["camera_record_sha256"]` and key `"lidar"` in the native export.
 - For checkpoints, save the sparse layer arrays **instead** of dense depth. Use key `"gcp"` and the same native camera hash. Pass `mu, q, s, z, pixel, ids, weight` as keyword arrays. Each contribution has one flat native `pixel=y*width+x`, Gaussian index and positive `weight`. Collect the union of all checkpoint neighborhoods in the view, once per pixel. The scorer derives subpixel coordinates from the original rays. It checks opacity and first moment against the native packet before taking the mixture median.
 
+## Checkpoint replay
+
+[Table XVII](../../README.md#checkpoint-sensitivity) starts after bilinear pooling. In [rays.npz](../../../results/sensitivity/rays.npz), `offsets` groups the center depths `z`, pooled weights and pixel offsets `delta` by ray. For a camera-space covariance factor $F$ with $S=FF^T$, `jf` stores $JF$ and `dz` stores $e_z^T F$. The replay recomputes both the conditional mean and variance at each low-pass setting.
+
+For quantile $q$, the bisection bounds are the smallest and largest component quantiles $m_i+s_i\Phi^{-1}(q)$. A depth $d$ gives `origin + d * direction` relative to the surveyed checkpoint in model coordinates. After the two geometric medians, `to_enu` maps the residual to east, north and height in metres.
+
 ## CUDA kernels
 
 The optional [kernels](cuda/) operate on 16×16 tile lists from Graphdeco or classic unpacked gsplat. Build in this directory with a toolkit and architecture matching the renderer, for example:

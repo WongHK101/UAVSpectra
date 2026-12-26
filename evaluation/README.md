@@ -16,13 +16,23 @@ The axial depth is the median of the continuous mixture: solve $\sum_i w_i\Phi((
 - **LiDAR:** sample the native grid from (0, 0) every four pixels with opacity at least 0.5. Backproject into the survey region, voxelize at 5 cm and compare both directions.
 - **MVS:** use the reference grid without rescaling depth. Evaluate the common valid domain inside the reference first-hit ROI for urban scenes and across the full frame for vegetation.
 
+### Checkpoint sensitivity
+
+Reproduce supplementary Table XVII from the repository root with NumPy and SciPy. The [replay](lmix_sensitivity.py) uses bundled ray contributions, so it needs neither a GPU nor the image archives.
+
+```bash
+python evaluation/lmix_sensitivity.py
+```
+
+Add `--output new_scores` to save [all three CSVs](../results/sensitivity/). The [two sweeps](../results/README.md#checkpoint-sensitivity) share one default (0.30 px², 0.50). Visibility, cameras and the survey transform stay fixed.
+
 ### Exporting depth
 
 A moment image alone cannot recover a mixture. Keep the existing moment packets as support and identity records. Add an `lmix` entry to each relevant `packet_views` row of a new native export, or to each method packet record in the proxy prediction file. The [export guide](tools/measured_geometry_v1/LMIX.md) describes the arrays and CUDA interface. The scorer checks the original packet hash, camera, method, grid, opacity and first moment. Missing L-mix data never triggers a switch to C-mean.
 
 ```bash
 cd evaluation
-python -m unittest tools.measured_geometry_v1.test_lmix
+python -m unittest tools.measured_geometry_v1.test_lmix test_lmix_sensitivity
 cd ..
 python evaluate.py --metric gcp --scene road --data ../UAVSpectra-dataset \
   --export-root /path/to/native_export --output /path/to/new_checkpoint_scores

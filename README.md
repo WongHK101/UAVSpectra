@@ -115,6 +115,8 @@ UMGS has the lowest MVS absolute relative depth error (AbsRel) in each scene. It
 
 **Effect of the depth estimator.** With models and visibility weights fixed, L-mix lowers both checkpoint RMSE and CD-L1 relative to expected depth in all eight surveyed comparisons. It lowers MVS AbsRel in 18 of 24 comparisons and improves gradient agreement in 13.
 
+**Checkpoint sensitivity.** UMGS has the lowest 3D RMSE of the four methods at both sites under all nine L-mix settings. [Table XVII](results/README.md#checkpoint-sensitivity) · [Reproduce on CPU](evaluation/README.md#checkpoint-sensitivity)
+
 [Per-scene scores](results/per-scene.csv) · [Depth estimators and ablations](results/) · [Scoring protocol](evaluation/README.md)
 
 ## Quick start
