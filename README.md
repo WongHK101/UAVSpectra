@@ -13,7 +13,7 @@
 
 ![Eucalyptus: registered red and near-infrared bands, RGB, NDVI and MVS relief. Urban100K: airborne LiDAR, controls and checkpoints. The inset shows control point G14.](assets/overview.webp)
 
-<p align="center"><strong>21 UAV scenes</strong> &nbsp;·&nbsp; <strong>17 scenes with MVS proxies</strong> &nbsp;·&nbsp; <strong>6 with LiDAR and RTK-surveyed GCPs</strong></p>
+<p align="center"><strong>21 UAV scenes with MVS meshes</strong> &nbsp;·&nbsp; <strong>6 urban sites with LiDAR and RTK-surveyed ground points</strong></p>
 
 At a canopy edge, a small shift between bands can pair the near-infrared signal of leaves with the red signal of bare soil. **UAVSpectra** tests how accurately a reconstruction reproduces the observed spectra and locates the corresponding surfaces in 3D.
 
@@ -30,9 +30,9 @@ To preserve correspondence across bands, our baseline UMGS registers each band t
 
 ## Benchmark film
 
-https://github.com/user-attachments/assets/0c4abb20-7990-4728-984b-a5ca1818fd27
+https://github.com/user-attachments/assets/3b49b2cb-7bf0-4d39-beff-374ced82650d
 
-[Download the full-quality film](https://github.com/WongHK101/UAVSpectra/releases/download/lmix-v1/UAVSpectra_Benchmark_Film_Lmix.mp4) · 90 s · 1080p · 171.37 MB
+[Download the full-quality film](https://github.com/WongHK101/UAVSpectra/releases/download/lmix-v1/UAVSpectra_Benchmark_Film_Lmix_MVS21.mp4) · 90 s · 1080p · 171.48 MB
 
 **00:05** All 21 scenes · **00:10** MVS · **00:15** LiDAR and RTK · **00:20** L-mix · **00:25** UMGS
 <br>**00:30** Four vegetation scenes · **00:50** Urban3K · **01:05** Urban5K · **01:20** NDVI and positioning
@@ -48,8 +48,7 @@ Each capture group contains an RGB image and four narrowband images: green, red,
 | Scenes | Count | RGB + four bands | MVS mesh | Airborne LiDAR + RTK GNSS |
 |:---|---:|:---:|:---:|:---:|
 | Crops, orchards and forest stands | 15 | Yes | Yes | No |
-| Urban3K and Urban5K | 2 | Yes | Yes | Yes |
-| Urban10K, Urban20K, Urban50K and Urban100K | 4 | Yes | No | Yes |
+| Urban3K, Urban5K, Urban10K, Urban20K, Urban50K and Urban100K | 6 | Yes | Yes | Yes |
 
 **Six scenes for method comparison.** Urban3K and Urban5K let us compare image-derived depth with independent survey measurements. The four vegetation scenes cover dense tree canopy (Eucalyptus), crop rows (Maize-02 and Cassava) and widely spaced crowns (Papaya). **Eucalyptus** in the paper and score tables is **Eucalyptus-01** in the 21-scene collection.
 
@@ -125,7 +124,7 @@ UMGS has the lowest MVS absolute relative depth error (AbsRel) in each scene. It
 
 Follow the [download instructions](#dataset). Under `UAVSpectra-dataset/`, choose:
 
-- **`all21scenes/`** contains the full collection. The `GCP/` subdirectory includes image annotations, surveyed coordinates and control/checkpoint assignments. For Urban50K, follow the supplied 2,208-view manifest; the raw folder contains one additional capture (0001).
+- **`all21scenes/`** contains the full collection. Each scene has a mesh at `MVS_proxy/<scene>/scene_mesh.ply`. The `GCP/` subdirectory includes image annotations, surveyed coordinates and control/checkpoint assignments. For Urban50K, follow the supplied 2,208-view manifest; the raw folder contains one additional capture (0001).
 - **`6scenesinpaper/`** contains the comparison archives: captures, rectified inputs, camera records, fixed splits, proxy depths and the two urban survey references.
 
 From the repository root, put the ZIP files from `6scenesinpaper/` in `../UAVSpectra-dataset/` and run:
